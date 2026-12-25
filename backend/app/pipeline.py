@@ -8,7 +8,7 @@ from app.asr import BaseSpeechRecognizer, SpeechRecognizer
 from app.audio import AudioProcessor, BaseAudioProcessor
 from app.context import BaseContextManager, ConversationContextManager
 from app.lid import BaseLanguageIdentifier, LanguageIdentifier
-from app.schemas import AudioChunk, ConversationTurn, SynthesizedAudio, Transcript
+from app.schemas import AudioChunk, ConversationTurn, SynthesizedAudio, Transcript, TranslationResult
 from app.translation import BaseTranslator, Translator
 from app.tts import BaseSpeechSynthesizer, SpeechSynthesizer
 from app.vad import BaseVAD, VoiceActivityDetector
@@ -74,14 +74,41 @@ class SpeechTranslationPipeline:
                 chunk.speaker_id,
             )
 
-            if not target_language or target_language == source_language:
+            if not target_language:
                 outputs.append(
                     PipelineTurnResult(
                         speaker_id=chunk.speaker_id,
                         source_language=source_language,
                         target_language=target_language,
                         source_text=source_text,
-                        translated_text=source_text if target_language == source_language else None,
+                    )
+                )
+                continue
+
+            if target_language == source_language:
+                synthesized = None
+                notice = None
+                try:
+                    synthesized = self.tts.synthesize(
+                        TranslationResult(
+                            source_text=source_text,
+                            translated_text=source_text,
+                            source_language=source_language,
+                            target_language=target_language,
+                        )
+                    )
+                except Exception as exc:
+                    notice = str(exc)
+
+                outputs.append(
+                    PipelineTurnResult(
+                        speaker_id=chunk.speaker_id,
+                        source_language=source_language,
+                        target_language=target_language,
+                        source_text=source_text,
+                        translated_text=source_text,
+                        synthesized=synthesized,
+                        notice=notice,
                     )
                 )
                 continue
