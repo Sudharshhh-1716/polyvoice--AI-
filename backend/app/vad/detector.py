@@ -33,7 +33,7 @@ class VoiceActivityDetector(BaseVAD):
 
     def __init__(
         self,
-        energy_threshold: float = 150.0,
+        energy_threshold: float = 80.0,
         silence_hangover_ms: int = 450,
         min_speech_ms: int = 250,
         max_segment_ms: int = 15000,

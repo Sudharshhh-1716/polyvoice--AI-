@@ -650,16 +650,34 @@
     async function startMicStream() {
       mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
       audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+      if (audioCtx.state === "suspended") await audioCtx.resume();
+      const inputRate = audioCtx.sampleRate || 16000;
       const source = audioCtx.createMediaStreamSource(mediaStream);
       processorNode = audioCtx.createScriptProcessor(4096, 1, 1);
       processorNode.onaudioprocess = (event) => {
         if (isMuted || !ws || ws.readyState !== WebSocket.OPEN) return;
         const float32 = event.inputBuffer.getChannelData(0);
-        const int16 = new Int16Array(float32.length);
-        for (let i = 0; i < float32.length; i++) {
-          const s = Math.max(-1, Math.min(1, float32[i]));
+
+        // Downsample to 16 kHz if the browser ignored { sampleRate: 16000 }.
+        let samples = float32;
+        if (inputRate !== 16000) {
+          const ratio = inputRate / 16000;
+          const outLen = Math.max(1, Math.floor(float32.length / ratio));
+          const down = new Float32Array(outLen);
+          for (let i = 0; i < outLen; i++) {
+            down[i] = float32[Math.floor(i * ratio)];
+          }
+          samples = down;
+        }
+
+        let peak = 0;
+        const int16 = new Int16Array(samples.length);
+        for (let i = 0; i < samples.length; i++) {
+          const s = Math.max(-1, Math.min(1, samples[i]));
+          if (Math.abs(s) > peak) peak = Math.abs(s);
           int16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
         }
+        peerSub.textContent = peak > 0.015 ? "Speaking…" : "Microphone live";
         ws.send(int16.buffer);
       };
       source.connect(processorNode);

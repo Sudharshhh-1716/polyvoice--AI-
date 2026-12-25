@@ -8,7 +8,7 @@ from app.asr import BaseSpeechRecognizer, SpeechRecognizer
 from app.audio import AudioProcessor, BaseAudioProcessor
 from app.context import BaseContextManager, ConversationContextManager
 from app.lid import BaseLanguageIdentifier, LanguageIdentifier
-from app.schemas import AudioChunk, ConversationTurn, SynthesizedAudio
+from app.schemas import AudioChunk, ConversationTurn, SynthesizedAudio, Transcript
 from app.translation import BaseTranslator, Translator
 from app.tts import BaseSpeechSynthesizer, SpeechSynthesizer
 from app.vad import BaseVAD, VoiceActivityDetector
@@ -58,12 +58,17 @@ class SpeechTranslationPipeline:
                 detection.primary_language,
             )
 
-            transcript = self.asr.transcribe(segment, language_hint=detection)
-            source_text = transcript.text.strip()
+            if detection.transcript.strip():
+                source_text = detection.transcript.strip()
+                source_language = detection.primary_language
+                transcript = Transcript(text=source_text, language=detection, is_final=True)
+            else:
+                transcript = self.asr.transcribe(segment, language_hint=detection)
+                source_text = transcript.text.strip()
+                source_language = transcript.language.primary_language
+
             if not source_text:
                 continue
-
-            source_language = transcript.language.primary_language
             target_language = self.context.get_target_language(
                 chunk.session_id,
                 chunk.speaker_id,
