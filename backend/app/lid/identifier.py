@@ -218,7 +218,7 @@ class LanguageIdentifier(BaseLanguageIdentifier):
                 io.BytesIO(audio_bytes),
                 language=None,
                 task="transcribe",
-                vad_filter=True,
+                vad_filter=False,
             )
             transcript = " ".join(
                 seg.text.strip() for seg in segments if getattr(seg, "text", "").strip()

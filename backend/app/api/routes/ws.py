@@ -117,10 +117,17 @@ async def call_stream_endpoint(
             try:
                 turn_results = await asyncio.to_thread(pipeline.process_chunk_with_events, chunk)
             except Exception as exc:
+                print(f"[PolyVoice] pipeline error: {exc}", flush=True)
                 await websocket.send_json({"type": "error", "detail": str(exc)})
                 continue
 
             for turn in turn_results:
+                print(
+                    f"[PolyVoice] turn speaker={turn.speaker_id} "
+                    f"src={turn.source_language} tgt={turn.target_language} "
+                    f"text={turn.source_text!r} notice={turn.notice!r}",
+                    flush=True,
+                )
                 caption_event = {
                     "type": "caption",
                     "speaker_id": turn.speaker_id,
