@@ -139,6 +139,19 @@ def _resolve_language_name(language_code: str) -> str:
     return WHISPER_LANGUAGE_NAMES.get(normalized, normalized)
 
 
+_NAME_TO_CODE: dict[str, str] = {
+    name.lower(): code for code, name in WHISPER_LANGUAGE_NAMES.items()
+}
+
+
+def _normalize_language_code(raw_language: str) -> str:
+    """Convert either an ISO 639-1 code or full language name into an ISO code."""
+    cleaned = raw_language.strip().lower()
+    if cleaned in WHISPER_LANGUAGE_NAMES:
+        return cleaned
+    return _NAME_TO_CODE.get(cleaned, cleaned)
+
+
 def _pcm_to_wav_bytes(pcm_bytes: bytes, sample_rate_hz: int = 16000) -> bytes:
     """Wrap raw 16-bit mono PCM bytes in a WAV container for decoding."""
     if len(pcm_bytes) % 2 != 0:
@@ -211,6 +224,14 @@ class LanguageIdentifier(BaseLanguageIdentifier):
         if not audio_bytes:
             raise InvalidAudioError("Audio payload is empty.")
 
+        # Use Groq's cloud Whisper endpoint when configured (0 MB local RAM, ~0.3s latency).
+        if (
+            self._model_factory is None
+            and "api.groq.com" in settings.translation_api_url
+            and settings.translation_api_key
+        ):
+            return self._identify_via_groq(audio_bytes)
+
         model = self._get_model()
 
         try:
@@ -244,6 +265,39 @@ class LanguageIdentifier(BaseLanguageIdentifier):
         return LanguageDetection(
             primary_language=language_code,
             confidence=confidence,
+            language_name=_resolve_language_name(language_code),
+            transcript=transcript,
+        )
+
+    def _identify_via_groq(self, audio_bytes: bytes) -> LanguageDetection:
+        """Run automatic language ID and ASR via Groq's whisper-large-v3-turbo endpoint."""
+        import httpx
+
+        try:
+            with httpx.Client(timeout=20.0) as client:
+                response = client.post(
+                    "https://api.groq.com/openai/v1/audio/transcriptions",
+                    headers={"Authorization": f"Bearer {settings.translation_api_key}"},
+                    data={
+                        "model": "whisper-large-v3-turbo",
+                        "response_format": "verbose_json",
+                    },
+                    files={"file": ("audio.wav", audio_bytes, "audio/wav")},
+                )
+            response.raise_for_status()
+            payload = response.json()
+        except Exception as exc:
+            raise LanguageDetectionError(f"Groq Whisper request failed: {exc}") from exc
+
+        raw_lang = (payload.get("language") or "").strip()
+        if not raw_lang:
+            raise LanguageDetectionError("Could not detect spoken language from the audio.")
+
+        language_code = _normalize_language_code(raw_lang)
+        transcript = (payload.get("text") or "").strip()
+        return LanguageDetection(
+            primary_language=language_code,
+            confidence=None,
             language_name=_resolve_language_name(language_code),
             transcript=transcript,
         )

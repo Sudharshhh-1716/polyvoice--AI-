@@ -488,6 +488,7 @@
     let isMuted = false;
     let callSeconds = 0;
     let timerHandle = null;
+    let pingHandle = null;
     const remoteAudio = new Audio();
     const audioQueue = [];
     let isPlayingAudio = false;
@@ -686,6 +687,7 @@
 
     function endCallCleanup() {
       if (timerHandle) { clearInterval(timerHandle); timerHandle = null; }
+      if (pingHandle) { clearInterval(pingHandle); pingHandle = null; }
       if (processorNode) { processorNode.disconnect(); processorNode = null; }
       if (audioCtx) { audioCtx.close(); audioCtx = null; }
       if (mediaStream) { mediaStream.getTracks().forEach((t) => t.stop()); mediaStream = null; }
@@ -762,6 +764,11 @@
           callSeconds += 1;
           callTimer.textContent = formatTime(callSeconds);
         }, 1000);
+        pingHandle = setInterval(() => {
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: "ping" }));
+          }
+        }, 15000);
         try {
           await startMicStream();
           peerSub.textContent = "Microphone live";
