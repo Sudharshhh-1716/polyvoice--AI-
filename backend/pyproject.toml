@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "polyvoice-ai-backend"
+version = "0.1.0"
+description = "PolyVoice AI - Bidirectional multilingual speech translation backend"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pydantic>=2.9.0",
+    "pydantic-settings>=2.6.0",
+    "websockets>=13.0",
+    "python-multipart>=0.0.12",
+    "httpx>=0.27.0",
+    "numpy>=1.26.0",
+    "edge-tts>=6.1.0",
+    "faster-whisper>=1.1.0",
+    "av>=11,<19",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "httpx>=0.27.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
