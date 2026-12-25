@@ -73,13 +73,16 @@ async def call_stream_endpoint(
     )
 
     for peer_ws in _hub.get_peers(session_id, speaker_id):
-        await peer_ws.send_json(
-            {
-                "type": "peer_joined",
-                "speaker_id": speaker_id,
-                "participants": participants,
-            }
-        )
+        try:
+            await peer_ws.send_json(
+                {
+                    "type": "peer_joined",
+                    "speaker_id": speaker_id,
+                    "participants": participants,
+                }
+            )
+        except Exception:
+            pass
 
     try:
         while True:
@@ -138,11 +141,17 @@ async def call_stream_endpoint(
                     "notice": turn.notice,
                 }
                 for participant_ws in _hub.get_all(session_id):
-                    await participant_ws.send_json(caption_event)
+                    try:
+                        await participant_ws.send_json(caption_event)
+                    except Exception:
+                        pass
 
                 if turn.synthesized is not None:
                     for peer_ws in _hub.get_peers(session_id, chunk.speaker_id):
-                        await peer_ws.send_bytes(turn.synthesized.audio)
+                        try:
+                            await peer_ws.send_bytes(turn.synthesized.audio)
+                        except Exception:
+                            pass
     except WebSocketDisconnect:
         return
     finally:

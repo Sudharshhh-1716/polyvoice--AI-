@@ -806,7 +806,12 @@
         }
       };
 
-      ws.onclose = () => endCallCleanup();
+      ws.onclose = (event) => {
+        if (event && event.code && event.code !== 1000) {
+          lobbyError.textContent = `Call disconnected (code ${event.code}${event.reason ? ": " + event.reason : ""})`;
+        }
+        endCallCleanup();
+      };
     });
 
     muteBtn.addEventListener("click", () => {
