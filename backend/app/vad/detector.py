@@ -24,6 +24,7 @@ class _SpeakerBuffer:
     speech_bytes: bytearray = field(default_factory=bytearray)
     speech_start_ms: int = 0
     last_voice_ms: int = 0
+    stream_ms: int = 0
     sample_rate_hz: int = 16000
 
 
@@ -54,16 +55,18 @@ class VoiceActivityDetector(BaseVAD):
 
         rms = float(np.sqrt(np.mean(samples * samples)))
         duration_ms = max(1, int(round((samples.size / float(chunk.sample_rate_hz)) * 1000)))
-        chunk_end_ms = chunk.timestamp_ms + duration_ms
 
         key = (chunk.session_id, chunk.speaker_id)
         buf = self._buffers.setdefault(key, _SpeakerBuffer(sample_rate_hz=chunk.sample_rate_hz))
+        chunk_start_ms = chunk.timestamp_ms if chunk.timestamp_ms > buf.stream_ms else buf.stream_ms
+        chunk_end_ms = chunk_start_ms + duration_ms
+        buf.stream_ms = chunk_end_ms
         emitted: list[VoiceSegment] = []
 
         if rms >= self.energy_threshold:
             if not buf.in_speech:
                 buf.in_speech = True
-                buf.speech_start_ms = chunk.timestamp_ms
+                buf.speech_start_ms = chunk_start_ms
                 buf.speech_bytes.clear()
             buf.speech_bytes.extend(chunk.data)
             buf.last_voice_ms = chunk_end_ms

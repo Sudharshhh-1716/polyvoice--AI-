@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 from collections import defaultdict
@@ -114,7 +115,7 @@ async def call_stream_endpoint(
                 continue
 
             try:
-                turn_results = pipeline.process_chunk_with_events(chunk)
+                turn_results = await asyncio.to_thread(pipeline.process_chunk_with_events, chunk)
             except Exception as exc:
                 await websocket.send_json({"type": "error", "detail": str(exc)})
                 continue
