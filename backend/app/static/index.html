@@ -488,6 +488,31 @@
     let isMuted = false;
     let callSeconds = 0;
     let timerHandle = null;
+    const remoteAudio = new Audio();
+    const audioQueue = [];
+    let isPlayingAudio = false;
+
+    function playNextAudio() {
+      if (isPlayingAudio || !audioQueue.length) return;
+      isPlayingAudio = true;
+      const blob = audioQueue.shift();
+      const url = URL.createObjectURL(blob);
+      remoteAudio.src = url;
+      remoteAudio.onended = () => {
+        URL.revokeObjectURL(url);
+        isPlayingAudio = false;
+        playNextAudio();
+      };
+      remoteAudio.onerror = () => {
+        URL.revokeObjectURL(url);
+        isPlayingAudio = false;
+        playNextAudio();
+      };
+      remoteAudio.play().catch((err) => {
+        addSystemMessage(`Tap screen to allow audio playback (${err.name})`);
+        isPlayingAudio = false;
+      });
+    }
 
     document.querySelectorAll(".nav-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -679,6 +704,10 @@
     });
 
     document.getElementById("startCallBtn").addEventListener("click", () => {
+      // Unlock HTML5 Audio playback on mobile browsers inside the user click gesture.
+      remoteAudio.src = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+      remoteAudio.play().catch(() => {});
+
       const name = speakerInput.value.trim();
       if (!name) {
         lobbyError.textContent = "Please enter your name first.";
@@ -747,8 +776,8 @@
             addSystemMessage(msg.detail);
           }
         } else {
-          const audioUrl = URL.createObjectURL(new Blob([event.data], { type: "audio/mpeg" }));
-          new Audio(audioUrl).play().catch(() => {});
+          audioQueue.push(new Blob([event.data], { type: "audio/mpeg" }));
+          playNextAudio();
         }
       };
 
