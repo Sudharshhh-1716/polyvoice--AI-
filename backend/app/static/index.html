@@ -661,7 +661,7 @@
       if (audioCtx.state === "suspended") await audioCtx.resume();
       const inputRate = audioCtx.sampleRate || 16000;
       const source = audioCtx.createMediaStreamSource(mediaStream);
-      processorNode = audioCtx.createScriptProcessor(4096, 1, 1);
+      processorNode = audioCtx.createScriptProcessor(2048, 1, 1);
       processorNode.onaudioprocess = (event) => {
         if (isMuted || isPlayingAudio || !ws || ws.readyState !== WebSocket.OPEN) return;
         const float32 = event.inputBuffer.getChannelData(0);

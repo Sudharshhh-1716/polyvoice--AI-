@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     # Context-aware translation API settings (OpenAI-compatible endpoint)
     translation_api_url: str = ""
     translation_api_key: str = ""
-    translation_model: str = "gpt-4o-mini"
+    translation_model: str = "llama-3.1-8b-instant"
     translation_timeout_s: float = 15.0
 
     # Text-to-Speech defaults

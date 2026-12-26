@@ -184,6 +184,7 @@ class LanguageIdentifier(BaseLanguageIdentifier):
         self._model_factory = model_factory
         self._model: Any = None
         self._model_lock = threading.Lock()
+        self._groq_client: Any = None
 
     def _get_model(self) -> Any:
         """Lazily load and cache the WhisperModel instance on first use."""
@@ -279,8 +280,26 @@ class LanguageIdentifier(BaseLanguageIdentifier):
         response: httpx.Response | None = None
 
         try:
-            with httpx.Client(timeout=20.0) as client:
-                for idx, groq_model in enumerate(models_to_try):
+            if self._groq_client is None:
+                self._groq_client = httpx.Client(timeout=20.0)
+            client = self._groq_client
+            for idx, groq_model in enumerate(models_to_try):
+                response = client.post(
+                    "https://api.groq.com/openai/v1/audio/transcriptions",
+                    headers={"Authorization": f"Bearer {settings.translation_api_key}"},
+                    data={
+                        "model": groq_model,
+                        "response_format": "verbose_json",
+                        "temperature": "0.0",
+                    },
+                    files={"file": ("audio.wav", audio_bytes, "audio/wav")},
+                )
+                if response.status_code == 429:
+                    if idx == 0:
+                        # Switch immediately to whisper-large-v3-turbo's separate quota.
+                        continue
+                    wait_s = min(float(response.headers.get("retry-after", "2.0")), 4.0)
+                    time.sleep(wait_s)
                     response = client.post(
                         "https://api.groq.com/openai/v1/audio/transcriptions",
                         headers={"Authorization": f"Bearer {settings.translation_api_key}"},
@@ -291,23 +310,7 @@ class LanguageIdentifier(BaseLanguageIdentifier):
                         },
                         files={"file": ("audio.wav", audio_bytes, "audio/wav")},
                     )
-                    if response.status_code == 429:
-                        if idx == 0:
-                            # Switch immediately to whisper-large-v3-turbo's separate quota.
-                            continue
-                        wait_s = min(float(response.headers.get("retry-after", "2.0")), 4.0)
-                        time.sleep(wait_s)
-                        response = client.post(
-                            "https://api.groq.com/openai/v1/audio/transcriptions",
-                            headers={"Authorization": f"Bearer {settings.translation_api_key}"},
-                            data={
-                                "model": groq_model,
-                                "response_format": "verbose_json",
-                                "temperature": "0.0",
-                            },
-                            files={"file": ("audio.wav", audio_bytes, "audio/wav")},
-                        )
-                    break
+                break
             assert response is not None
             response.raise_for_status()
             payload = response.json()

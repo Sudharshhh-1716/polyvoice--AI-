@@ -81,11 +81,9 @@ class Translator(BaseTranslator):
         )
 
         try:
-            if self._http_client is not None:
-                response = self._post_with_fallback(self._http_client, messages)
-            else:
-                with httpx.Client(timeout=self.timeout_s) as client:
-                    response = self._post_with_fallback(client, messages)
+            if self._http_client is None:
+                self._http_client = httpx.Client(timeout=self.timeout_s)
+            response = self._post_with_fallback(self._http_client, messages)
             response.raise_for_status()
             payload = response.json()
             translated_text = payload["choices"][0]["message"]["content"].strip()
