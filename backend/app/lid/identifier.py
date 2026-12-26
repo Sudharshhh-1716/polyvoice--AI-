@@ -270,7 +270,7 @@ class LanguageIdentifier(BaseLanguageIdentifier):
         )
 
     def _identify_via_groq(self, audio_bytes: bytes) -> LanguageDetection:
-        """Run automatic language ID and ASR via Groq's whisper-large-v3-turbo endpoint."""
+        """Run automatic language ID and ASR via Groq's whisper-large-v3 endpoint."""
         import time
 
         import httpx
@@ -282,8 +282,9 @@ class LanguageIdentifier(BaseLanguageIdentifier):
                         "https://api.groq.com/openai/v1/audio/transcriptions",
                         headers={"Authorization": f"Bearer {settings.translation_api_key}"},
                         data={
-                            "model": "whisper-large-v3-turbo",
+                            "model": "whisper-large-v3",
                             "response_format": "verbose_json",
+                            "temperature": "0.0",
                         },
                         files={"file": ("audio.wav", audio_bytes, "audio/wav")},
                     )
@@ -302,7 +303,14 @@ class LanguageIdentifier(BaseLanguageIdentifier):
             raise LanguageDetectionError("Could not detect spoken language from the audio.")
 
         language_code = _normalize_language_code(raw_lang)
-        transcript = (payload.get("text") or "").strip()
+
+        # Filter out segments that Whisper flags as non-speech / background noise.
+        segments = payload.get("segments") or []
+        if segments and all(float(seg.get("no_speech_prob", 0.0)) > 0.6 for seg in segments):
+            transcript = ""
+        else:
+            transcript = (payload.get("text") or "").strip()
+
         return LanguageDetection(
             primary_language=language_code,
             confidence=None,
