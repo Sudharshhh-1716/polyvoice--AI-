@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from abc import ABC, abstractmethod
 
 import httpx
@@ -47,6 +48,7 @@ class Translator(BaseTranslator):
         self.model = model if model is not None else settings.translation_model
         self.timeout_s = timeout_s if timeout_s is not None else settings.translation_timeout_s
         self._http_client = http_client
+        self._thread_local = threading.local()
 
     def translate(
         self,
@@ -81,9 +83,14 @@ class Translator(BaseTranslator):
         )
 
         try:
-            if self._http_client is None:
-                self._http_client = httpx.Client(timeout=self.timeout_s)
-            response = self._post_with_fallback(self._http_client, messages)
+            if self._http_client is not None:
+                client = self._http_client
+            else:
+                client = getattr(self._thread_local, "client", None)
+                if client is None:
+                    client = httpx.Client(timeout=self.timeout_s)
+                    self._thread_local.client = client
+            response = self._post_with_fallback(client, messages)
             response.raise_for_status()
             payload = response.json()
             translated_text = payload["choices"][0]["message"]["content"].strip()

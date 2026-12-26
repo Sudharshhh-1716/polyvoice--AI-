@@ -184,7 +184,7 @@ class LanguageIdentifier(BaseLanguageIdentifier):
         self._model_factory = model_factory
         self._model: Any = None
         self._model_lock = threading.Lock()
-        self._groq_client: Any = None
+        self._thread_local = threading.local()
 
     def _get_model(self) -> Any:
         """Lazily load and cache the WhisperModel instance on first use."""
@@ -280,9 +280,10 @@ class LanguageIdentifier(BaseLanguageIdentifier):
         response: httpx.Response | None = None
 
         try:
-            if self._groq_client is None:
-                self._groq_client = httpx.Client(timeout=20.0)
-            client = self._groq_client
+            client = getattr(self._thread_local, "groq_client", None)
+            if client is None:
+                client = httpx.Client(timeout=20.0)
+                self._thread_local.groq_client = client
             for idx, groq_model in enumerate(models_to_try):
                 response = client.post(
                     "https://api.groq.com/openai/v1/audio/transcriptions",

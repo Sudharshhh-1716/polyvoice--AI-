@@ -10,7 +10,7 @@ from collections import defaultdict
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 
 from app.pipeline import SpeechTranslationPipeline
-from app.schemas import AudioChunk
+from app.schemas import AudioChunk, VoiceSegment
 
 router = APIRouter(tags=["websocket"])
 
@@ -51,6 +51,55 @@ def get_pipeline() -> SpeechTranslationPipeline:
     if _pipeline is None:
         _pipeline = SpeechTranslationPipeline()
     return _pipeline
+
+
+async def _handle_segment(
+    websocket: WebSocket,
+    session_id: str,
+    segment: VoiceSegment,
+    pipeline: SpeechTranslationPipeline,
+) -> None:
+    """Process one VAD speech segment in the background and broadcast results."""
+    try:
+        turn = await asyncio.to_thread(pipeline.process_segment_with_events, segment)
+    except Exception as exc:
+        print(f"[PolyVoice] pipeline error: {exc}", flush=True)
+        try:
+            await websocket.send_json({"type": "error", "detail": str(exc)})
+        except Exception:
+            pass
+        return
+
+    if turn is None:
+        return
+
+    print(
+        f"[PolyVoice] turn speaker={turn.speaker_id} "
+        f"src={turn.source_language} tgt={turn.target_language} "
+        f"text={turn.source_text!r} notice={turn.notice!r}",
+        flush=True,
+    )
+    caption_event = {
+        "type": "caption",
+        "speaker_id": turn.speaker_id,
+        "source_language": turn.source_language,
+        "target_language": turn.target_language,
+        "source_text": turn.source_text,
+        "translated_text": turn.translated_text,
+        "notice": turn.notice,
+    }
+    for participant_ws in _hub.get_all(session_id):
+        try:
+            await participant_ws.send_json(caption_event)
+        except Exception:
+            pass
+
+    if turn.synthesized is not None:
+        for peer_ws in _hub.get_peers(session_id, segment.speaker_id):
+            try:
+                await peer_ws.send_bytes(turn.synthesized.audio)
+            except Exception:
+                pass
 
 
 @router.websocket("/ws/calls/{session_id}")
@@ -118,40 +167,14 @@ async def call_stream_endpoint(
                 continue
 
             try:
-                turn_results = await asyncio.to_thread(pipeline.process_chunk_with_events, chunk)
+                normalized = pipeline.audio_processor.normalize(chunk)
+                segments = pipeline.vad.process_chunk(normalized)
             except Exception as exc:
-                print(f"[PolyVoice] pipeline error: {exc}", flush=True)
                 await websocket.send_json({"type": "error", "detail": str(exc)})
                 continue
 
-            for turn in turn_results:
-                print(
-                    f"[PolyVoice] turn speaker={turn.speaker_id} "
-                    f"src={turn.source_language} tgt={turn.target_language} "
-                    f"text={turn.source_text!r} notice={turn.notice!r}",
-                    flush=True,
-                )
-                caption_event = {
-                    "type": "caption",
-                    "speaker_id": turn.speaker_id,
-                    "source_language": turn.source_language,
-                    "target_language": turn.target_language,
-                    "source_text": turn.source_text,
-                    "translated_text": turn.translated_text,
-                    "notice": turn.notice,
-                }
-                for participant_ws in _hub.get_all(session_id):
-                    try:
-                        await participant_ws.send_json(caption_event)
-                    except Exception:
-                        pass
-
-                if turn.synthesized is not None:
-                    for peer_ws in _hub.get_peers(session_id, chunk.speaker_id):
-                        try:
-                            await peer_ws.send_bytes(turn.synthesized.audio)
-                        except Exception:
-                            pass
+            for segment in segments:
+                asyncio.create_task(_handle_segment(websocket, session_id, segment, pipeline))
     except WebSocketDisconnect:
         return
     finally:

@@ -8,7 +8,7 @@ from app.asr import BaseSpeechRecognizer, SpeechRecognizer
 from app.audio import AudioProcessor, BaseAudioProcessor
 from app.context import BaseContextManager, ConversationContextManager
 from app.lid import BaseLanguageIdentifier, LanguageIdentifier
-from app.schemas import AudioChunk, ConversationTurn, SynthesizedAudio, Transcript, TranslationResult
+from app.schemas import AudioChunk, ConversationTurn, SynthesizedAudio, Transcript, TranslationResult, VoiceSegment
 from app.translation import BaseTranslator, Translator
 from app.tts import BaseSpeechSynthesizer, SpeechSynthesizer
 from app.vad import BaseVAD, VoiceActivityDetector
@@ -51,115 +51,111 @@ class SpeechTranslationPipeline:
         outputs: list[PipelineTurnResult] = []
 
         for segment in segments:
-            detection = self.lid.identify(segment)
-            self.context.update_speaker_language(
-                chunk.session_id,
-                chunk.speaker_id,
-                detection.primary_language,
+            result = self.process_segment_with_events(segment)
+            if result is not None:
+                outputs.append(result)
+
+        return outputs
+
+    def process_segment_with_events(self, segment: VoiceSegment) -> PipelineTurnResult | None:
+        """Process a single VAD-emitted VoiceSegment without blocking the VAD loop."""
+        detection = self.lid.identify(segment)
+        self.context.update_speaker_language(
+            segment.session_id,
+            segment.speaker_id,
+            detection.primary_language,
+        )
+
+        if detection.transcript.strip():
+            source_text = detection.transcript.strip()
+            source_language = detection.primary_language
+            transcript = Transcript(text=source_text, language=detection, is_final=True)
+        else:
+            transcript = self.asr.transcribe(segment, language_hint=detection)
+            source_text = transcript.text.strip()
+            source_language = transcript.language.primary_language
+
+        if not source_text:
+            return None
+
+        target_language = self.context.get_target_language(
+            segment.session_id,
+            segment.speaker_id,
+        )
+
+        if not target_language:
+            return PipelineTurnResult(
+                speaker_id=segment.speaker_id,
+                source_language=source_language,
+                target_language=target_language,
+                source_text=source_text,
             )
 
-            if detection.transcript.strip():
-                source_text = detection.transcript.strip()
-                source_language = detection.primary_language
-                transcript = Transcript(text=source_text, language=detection, is_final=True)
-            else:
-                transcript = self.asr.transcribe(segment, language_hint=detection)
-                source_text = transcript.text.strip()
-                source_language = transcript.language.primary_language
-
-            if not source_text:
-                continue
-            target_language = self.context.get_target_language(
-                chunk.session_id,
-                chunk.speaker_id,
-            )
-
-            if not target_language:
-                outputs.append(
-                    PipelineTurnResult(
-                        speaker_id=chunk.speaker_id,
-                        source_language=source_language,
-                        target_language=target_language,
-                        source_text=source_text,
-                    )
-                )
-                continue
-
-            if target_language == source_language:
-                synthesized = None
-                notice = None
-                try:
-                    synthesized = self.tts.synthesize(
-                        TranslationResult(
-                            source_text=source_text,
-                            translated_text=source_text,
-                            source_language=source_language,
-                            target_language=target_language,
-                        )
-                    )
-                except Exception as exc:
-                    notice = str(exc)
-
-                outputs.append(
-                    PipelineTurnResult(
-                        speaker_id=chunk.speaker_id,
-                        source_language=source_language,
-                        target_language=target_language,
+        if target_language == source_language:
+            synthesized = None
+            notice = None
+            try:
+                synthesized = self.tts.synthesize(
+                    TranslationResult(
                         source_text=source_text,
                         translated_text=source_text,
-                        synthesized=synthesized,
-                        notice=notice,
-                    )
-                )
-                continue
-
-            recent_turns = self.context.get_recent_turns(chunk.session_id, limit=10)
-            try:
-                translation = self.translator.translate(
-                    transcript,
-                    target_language=target_language,
-                    context_turns=recent_turns,
-                )
-            except Exception as exc:
-                outputs.append(
-                    PipelineTurnResult(
-                        speaker_id=chunk.speaker_id,
                         source_language=source_language,
                         target_language=target_language,
-                        source_text=source_text,
-                        notice=str(exc),
                     )
                 )
-                continue
-
-            self.context.add_turn(
-                chunk.session_id,
-                ConversationTurn(
-                    speaker_id=chunk.speaker_id,
-                    source_language=translation.source_language,
-                    target_language=translation.target_language,
-                    source_text=translation.source_text,
-                    translated_text=translation.translated_text,
-                ),
-            )
-
-            synthesized: SynthesizedAudio | None = None
-            notice: str | None = None
-            try:
-                synthesized = self.tts.synthesize(translation)
             except Exception as exc:
                 notice = str(exc)
 
-            outputs.append(
-                PipelineTurnResult(
-                    speaker_id=chunk.speaker_id,
-                    source_language=translation.source_language,
-                    target_language=translation.target_language,
-                    source_text=translation.source_text,
-                    translated_text=translation.translated_text,
-                    synthesized=synthesized,
-                    notice=notice,
-                )
+            return PipelineTurnResult(
+                speaker_id=segment.speaker_id,
+                source_language=source_language,
+                target_language=target_language,
+                source_text=source_text,
+                translated_text=source_text,
+                synthesized=synthesized,
+                notice=notice,
             )
 
-        return outputs
+        recent_turns = self.context.get_recent_turns(segment.session_id, limit=10)
+        try:
+            translation = self.translator.translate(
+                transcript,
+                target_language=target_language,
+                context_turns=recent_turns,
+            )
+        except Exception as exc:
+            return PipelineTurnResult(
+                speaker_id=segment.speaker_id,
+                source_language=source_language,
+                target_language=target_language,
+                source_text=source_text,
+                notice=str(exc),
+            )
+
+        self.context.add_turn(
+            segment.session_id,
+            ConversationTurn(
+                speaker_id=segment.speaker_id,
+                source_language=translation.source_language,
+                target_language=translation.target_language,
+                source_text=translation.source_text,
+                translated_text=translation.translated_text,
+            ),
+        )
+
+        synthesized = None
+        notice = None
+        try:
+            synthesized = self.tts.synthesize(translation)
+        except Exception as exc:
+            notice = str(exc)
+
+        return PipelineTurnResult(
+            speaker_id=segment.speaker_id,
+            source_language=translation.source_language,
+            target_language=translation.target_language,
+            source_text=translation.source_text,
+            translated_text=translation.translated_text,
+            synthesized=synthesized,
+            notice=notice,
+        )
