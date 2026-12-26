@@ -270,29 +270,45 @@ class LanguageIdentifier(BaseLanguageIdentifier):
         )
 
     def _identify_via_groq(self, audio_bytes: bytes) -> LanguageDetection:
-        """Run automatic language ID and ASR via Groq's whisper-large-v3 endpoint."""
+        """Run automatic language ID and ASR via Groq Whisper with model fallback on 429."""
         import time
 
         import httpx
 
+        models_to_try = ("whisper-large-v3", "whisper-large-v3-turbo")
+        response: httpx.Response | None = None
+
         try:
             with httpx.Client(timeout=20.0) as client:
-                for attempt in range(2):
+                for idx, groq_model in enumerate(models_to_try):
                     response = client.post(
                         "https://api.groq.com/openai/v1/audio/transcriptions",
                         headers={"Authorization": f"Bearer {settings.translation_api_key}"},
                         data={
-                            "model": "whisper-large-v3",
+                            "model": groq_model,
                             "response_format": "verbose_json",
                             "temperature": "0.0",
                         },
                         files={"file": ("audio.wav", audio_bytes, "audio/wav")},
                     )
-                    if response.status_code == 429 and attempt == 0:
+                    if response.status_code == 429:
+                        if idx == 0:
+                            # Switch immediately to whisper-large-v3-turbo's separate quota.
+                            continue
                         wait_s = min(float(response.headers.get("retry-after", "2.0")), 4.0)
                         time.sleep(wait_s)
-                        continue
+                        response = client.post(
+                            "https://api.groq.com/openai/v1/audio/transcriptions",
+                            headers={"Authorization": f"Bearer {settings.translation_api_key}"},
+                            data={
+                                "model": groq_model,
+                                "response_format": "verbose_json",
+                                "temperature": "0.0",
+                            },
+                            files={"file": ("audio.wav", audio_bytes, "audio/wav")},
+                        )
                     break
+            assert response is not None
             response.raise_for_status()
             payload = response.json()
         except Exception as exc:
