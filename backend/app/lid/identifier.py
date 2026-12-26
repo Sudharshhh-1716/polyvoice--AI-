@@ -271,19 +271,27 @@ class LanguageIdentifier(BaseLanguageIdentifier):
 
     def _identify_via_groq(self, audio_bytes: bytes) -> LanguageDetection:
         """Run automatic language ID and ASR via Groq's whisper-large-v3-turbo endpoint."""
+        import time
+
         import httpx
 
         try:
             with httpx.Client(timeout=20.0) as client:
-                response = client.post(
-                    "https://api.groq.com/openai/v1/audio/transcriptions",
-                    headers={"Authorization": f"Bearer {settings.translation_api_key}"},
-                    data={
-                        "model": "whisper-large-v3-turbo",
-                        "response_format": "verbose_json",
-                    },
-                    files={"file": ("audio.wav", audio_bytes, "audio/wav")},
-                )
+                for attempt in range(2):
+                    response = client.post(
+                        "https://api.groq.com/openai/v1/audio/transcriptions",
+                        headers={"Authorization": f"Bearer {settings.translation_api_key}"},
+                        data={
+                            "model": "whisper-large-v3-turbo",
+                            "response_format": "verbose_json",
+                        },
+                        files={"file": ("audio.wav", audio_bytes, "audio/wav")},
+                    )
+                    if response.status_code == 429 and attempt == 0:
+                        wait_s = min(float(response.headers.get("retry-after", "2.0")), 4.0)
+                        time.sleep(wait_s)
+                        continue
+                    break
             response.raise_for_status()
             payload = response.json()
         except Exception as exc:

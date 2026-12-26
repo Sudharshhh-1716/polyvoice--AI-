@@ -656,7 +656,7 @@
       const source = audioCtx.createMediaStreamSource(mediaStream);
       processorNode = audioCtx.createScriptProcessor(4096, 1, 1);
       processorNode.onaudioprocess = (event) => {
-        if (isMuted || !ws || ws.readyState !== WebSocket.OPEN) return;
+        if (isMuted || isPlayingAudio || !ws || ws.readyState !== WebSocket.OPEN) return;
         const float32 = event.inputBuffer.getChannelData(0);
 
         // Downsample to 16 kHz if the browser ignored { sampleRate: 16000 }.
