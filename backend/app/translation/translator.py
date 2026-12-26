@@ -82,19 +82,10 @@ class Translator(BaseTranslator):
 
         try:
             if self._http_client is not None:
-                response = self._http_client.post(
-                    self.api_url,
-                    headers={"Authorization": f"Bearer {self.api_key}"},
-                    json={"model": self.model, "messages": messages, "temperature": 0.2},
-                    timeout=self.timeout_s,
-                )
+                response = self._post_with_fallback(self._http_client, messages)
             else:
                 with httpx.Client(timeout=self.timeout_s) as client:
-                    response = client.post(
-                        self.api_url,
-                        headers={"Authorization": f"Bearer {self.api_key}"},
-                        json={"model": self.model, "messages": messages, "temperature": 0.2},
-                    )
+                    response = self._post_with_fallback(client, messages)
             response.raise_for_status()
             payload = response.json()
             translated_text = payload["choices"][0]["message"]["content"].strip()
@@ -110,6 +101,78 @@ class Translator(BaseTranslator):
             source_language=source_language,
             target_language=target_language,
         )
+
+    def _post_with_fallback(
+        self,
+        client: httpx.Client,
+        messages: list[dict[str, str]],
+    ) -> httpx.Response:
+        """Send chat completion request, auto-resolving active model if 404 or retrying 429."""
+        import time
+
+        headers = {"Authorization": f"Bearer {self.api_key}"}
+        tried: set[str] = set()
+        candidates: list[str] = []
+
+        for attempt in range(5):
+            response = client.post(
+                self.api_url,
+                headers=headers,
+                json={"model": self.model, "messages": messages, "temperature": 0.2},
+                timeout=self.timeout_s,
+            )
+            tried.add(self.model)
+            status_code = getattr(response, "status_code", 200)
+            if status_code == 404:
+                if not candidates:
+                    candidates = [
+                        m for m in self._discover_chat_models(client, headers) if m not in tried
+                    ]
+                if candidates:
+                    self.model = candidates.pop(0)
+                    continue
+            if status_code == 429 and attempt < 4:
+                retry_headers = getattr(response, "headers", {}) or {}
+                wait_s = min(float(retry_headers.get("retry-after", "2.0")), 4.0)
+                time.sleep(wait_s)
+                continue
+            return response
+        return response
+
+    def _discover_chat_models(self, client: httpx.Client, headers: dict[str, str]) -> list[str]:
+        """Query /models on the configured endpoint and rank active chat models."""
+        if "/chat/completions" not in self.api_url:
+            return []
+        models_url = self.api_url.replace("/chat/completions", "/models")
+        try:
+            res = client.get(models_url, headers=headers, timeout=self.timeout_s)
+            res.raise_for_status()
+            ids = [m.get("id", "") for m in (res.json().get("data") or []) if m.get("id")]
+        except Exception:
+            return []
+
+        skip_tokens = ("whisper", "tts", "orpheus", "guard", "playai", "embed", "rerank", "safety")
+        candidates = [mid for mid in ids if not any(tok in mid.lower() for tok in skip_tokens)]
+        if not candidates:
+            return []
+
+        preferred_order = (
+            "llama-3.3-70b-versatile",
+            "llama-3.1-8b-instant",
+            "openai/gpt-oss-120b",
+            "openai/gpt-oss-20b",
+            "qwen",
+            "llama",
+        )
+        ranked: list[str] = []
+        for pref in preferred_order:
+            for mid in candidates:
+                if pref in mid.lower() and mid not in ranked:
+                    ranked.append(mid)
+        for mid in candidates:
+            if mid not in ranked:
+                ranked.append(mid)
+        return ranked
 
     @staticmethod
     def _build_messages(
